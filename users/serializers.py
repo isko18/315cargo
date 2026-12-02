@@ -1,3 +1,5 @@
+import logging
+
 from django.db.models import Q
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -9,6 +11,8 @@ from pickup_points.models import PickupPoint
 from .constants import OTP_CODE_LENGTH
 from .models import SMSCode, User
 from .services import validate_phone
+
+logger = logging.getLogger(__name__)
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -98,6 +102,22 @@ class SendCodeSerializer(serializers.Serializer):
             if not known:
                 known = User.objects.filter(phone=phone, is_superuser=True).exists()
             if not known:
+                # Треть запросов кода на проде заканчивается этим отказом, а в
+                # журнале от него не оставалось ничего: тело ответа nginx не
+                # пишет. Номер режем до хвоста — журнал читают не только мы.
+                elsewhere = sorted(
+                    set(
+                        User.objects.filter(phone=phone)
+                        .exclude(cargo=cargo)
+                        .values_list("cargo_id", flat=True)
+                    )
+                )
+                logger.info(
+                    "send-code login rejected: phone *%s unknown in cargo %s, known in cargos %s",
+                    phone[-4:],
+                    cargo.id,
+                    elsewhere or "none",
+                )
                 raise serializers.ValidationError(
                     {"phone": "Пользователь не найден в этом карго-центре. Зарегистрируйтесь."}
                 )

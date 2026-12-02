@@ -639,3 +639,34 @@ def test_phone_format_normalized_no_duplicate(api_client, cargo, pickup_point):
     assert r2.status_code == 200, r2.data
     assert r2.data["is_new_user"] is False
     assert get_user_model().objects.filter(phone="+996700112233").count() == 1
+
+
+@pytest.mark.django_db
+def test_cargo_list_ignores_dead_token(api_client, cargo):
+    # Приложение шлёт сохранённый access-токен во все запросы, в том числе
+    # протухший. Публичный список карго обязан отвечать и с ним: иначе экран
+    # входа ловит 401 на запросе, которому авторизация не нужна.
+    api_client.credentials(HTTP_AUTHORIZATION="Bearer not-a-valid-token")
+    response = api_client.get("/api/cargo-companies/")
+    assert response.status_code == 200
+    assert cargo.id in [row["id"] for row in response.json()]
+
+
+@pytest.mark.django_db
+def test_login_code_for_unknown_phone_is_logged(api_client, cargo, caplog):
+    other = CargoCompanyFactory()
+    UserFactory(phone="+996700999001", cargo=other)
+
+    with caplog.at_level("INFO", logger="users.serializers"):
+        response = api_client.post(
+            "/api/auth/send-code/",
+            {"phone": "+996700999001", "cargo_id": cargo.id, "purpose": "login"},
+            format="json",
+        )
+
+    assert response.status_code == 400
+    # В журнале виден хвост номера и то, что человек есть в другом карго:
+    # по этой строке отличаем «не туда зашёл» от «ещё не регистрировался».
+    assert "*9001" in caplog.text
+    assert f"known in cargos [{other.id}]" in caplog.text
+    assert "+996700999001" not in caplog.text

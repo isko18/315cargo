@@ -37,6 +37,12 @@ class CargoCompanyViewSet(ReadOnlyModelViewSet):
 
     serializer_class = CargoCompanySerializer
     permission_classes = (AllowAny,)
+    # Список публичный, поэтому токен здесь не читаем вовсе. Иначе запрос с
+    # протухшим access-токеном получал 401 ещё до проверки прав: приложение
+    # при каждом запуске после часа простоя ловило отказ на списке карго и
+    # повторяло запрос после refresh. По логам прода — около 500 таких 401 в
+    # день, столько же лишних запросов.
+    authentication_classes = ()
     lookup_field = "slug"
 
     def get_queryset(self):
